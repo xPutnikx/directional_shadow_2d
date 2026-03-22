@@ -1,0 +1,29 @@
+[gd_resource type="TileSet" format=3 uid="uid://b6nmlrac6u0m3"]
+
+[ext_resource type="Texture2D" uid="uid://c8vfyvyk51dma" path="res://assets/walls_fences_atlas.png" id="1_4fdok"]
+
+[sub_resource type="TileSetAtlasSource" id="TileSetAtlasSource_s7piq"]
+texture = ExtResource("1_4fdok")
+texture_region_size = Vector2i(256, 512)
+0:0/0 = 0
+0:0/0/texture_origin = Vector2i(0, 192)
+1:0/0 = 0
+1:0/0/texture_origin = Vector2i(0, 192)
+2:0/0 = 0
+2:0/0/texture_origin = Vector2i(0, 192)
+3:0/0 = 0
+3:0/0/texture_origin = Vector2i(0, 192)
+4:0/0 = 0
+4:0/0/texture_origin = Vector2i(0, 192)
+5:0/0 = 0
+5:0/0/texture_origin = Vector2i(0, 192)
+6:0/0 = 0
+6:0/0/texture_origin = Vector2i(0, 192)
+7:0/0 = 0
+7:0/0/texture_origin = Vector2i(0, 192)
+
+[resource]
+tile_shape = 1
+tile_size = Vector2i(256, 128)
+physics_layer_0/collision_layer = 1
+sources/1 = SubResource("TileSetAtlasSource_s7piq")

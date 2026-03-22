@@ -7,13 +7,13 @@ func _enter_tree() -> void:
 		"DirectionalShadowSystem",
 		"Node2D",
 		preload("res://addons/directional_shadow_2d/directional_shadow_system.gd"),
-		preload("res://icon.svg")
+		null
 	)
 	add_custom_type(
 		"ShadowCasterComponent",
 		"Node2D",
 		preload("res://addons/directional_shadow_2d/shadow_caster_component.gd"),
-		preload("res://icon.svg")
+		null
 	)
 
 

@@ -1,0 +1,23 @@
+[gd_scene format=4 uid="uid://cg0ew65vd3xb8"]
+
+[ext_resource type="Script" uid="uid://b0l8aobq3jy4k" path="res://addons/directional_shadow_2d/directional_shadow_system.gd" id="1_shadow"]
+[ext_resource type="TileSet" uid="uid://b6nmlrac6u0m3" path="res://resources/walls_tileset.tres" id="2_uabj3"]
+[ext_resource type="Script" uid="uid://b4pxdlpeefssb" path="res://example_camera.gd" id="3_camera"]
+
+[node name="Node2D" type="Node2D" unique_id=497417245]
+y_sort_enabled = true
+
+[node name="Camera2D" type="Camera2D" parent="." unique_id=955509564]
+position = Vector2(684, 429)
+zoom = Vector2(0.7, 0.7)
+script = ExtResource("3_camera")
+
+[node name="DirectionalShadowSystem" type="Node2D" parent="." unique_id=1193355347]
+script = ExtResource("1_shadow")
+debug_sliders = true
+
+[node name="TileMapLayer" type="TileMapLayer" parent="." unique_id=1753934932]
+z_index = 1
+y_sort_enabled = true
+tile_map_data = PackedByteArray("AAAAAAYAAQABAAAAAAAAAAcAAQABAAAAAAABAAgAAQABAAAAAAABAAkAAQABAAAAAAACAAEAAQAAAAAAAAADAAIAAQAAAAAAAAADAAMAAQAAAAAAAAAEAAQAAQAAAAAAAAACAAkAAQACAAAAAAADAAgAAQACAAAAAAADAAcAAQACAAAAAAAEAAYAAQACAAAAAAAAAAQAAQADAAAAAAAAAAMAAQADAAAAAAABAAIAAQADAAAAAAABAAEAAQADAAAAAAD//wgAAQAFAAAAAAD//wkAAQAFAAAAAAAAAAoAAQAFAAAAAAAAAAsAAQAFAAAAAAABAAwAAQAFAAAAAAABAA0AAQAFAAAAAAACAA0AAQAGAAAAAAADAAwAAQAGAAAAAAADAAsAAQAGAAAAAAAEAAoAAQAGAAAAAAAEAAkAAQAGAAAAAAAFAAgAAQAGAAAAAAAFAAcAAQAGAAAAAAD+/w0AAQABAAAAAAD+/wwAAQABAAAAAAD+/xEAAQACAAAAAAD//xAAAQACAAAAAAD9/w8AAQAAAAAAAAD9/w4AAQAAAAAAAAD8/wsAAQADAAAAAAD9/woAAQADAAAAAAA=")
+tile_set = ExtResource("2_uabj3")

@@ -1,0 +1,17 @@
+{
+    "defaults": {
+        "brightness_threshold": 15,
+        "tile_w": 256,
+        "tile_h": 512
+    },
+    "sprites": [
+        {"path": "sprites/corn_N.png", "output": "heights/corn_N.png", "type": "blob", "max_height": 120, "gap_threshold": 2},
+        {"path": "sprites/cornDouble_W.png", "output": "heights/cornDouble_W.png", "type": "blob", "max_height": 150, "gap_threshold": 2},
+        {"path": "sprites/wall_se.png", "output": "heights/wall_se.png", "type": "wall", "wall_type": "SE", "max_height": 162},
+        {"path": "sprites/wall_sw.png", "output": "heights/wall_sw.png", "type": "wall", "wall_type": "SW", "max_height": 162},
+        {"path": "sprites/wall_ne.png", "output": "heights/wall_ne.png", "type": "wall", "wall_type": "NE", "max_height": 162},
+        {"path": "sprites/wall_nw.png", "output": "heights/wall_nw.png", "type": "wall", "wall_type": "NW", "max_height": 162},
+        {"path": "sprites/chest.png", "output": "heights/chest.png", "type": "flat", "max_height": 40},
+        {"path": "sprites/fence.png", "output": "heights/fence.png", "type": "blob", "max_height": 80, "gap_threshold": 2}
+    ]
+}

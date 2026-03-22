@@ -1,0 +1,6 @@
+# Godot UID files (project-specific, auto-generated)
+*.uid
+
+# Python
+__pycache__/
+*.pyc

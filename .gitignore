@@ -1,6 +1,11 @@
-# Godot UID files (project-specific, auto-generated)
+# Godot
+.godot/
 *.uid
 
 # Python
 __pycache__/
 *.pyc
+
+# OS
+.DS_Store
+Thumbs.db

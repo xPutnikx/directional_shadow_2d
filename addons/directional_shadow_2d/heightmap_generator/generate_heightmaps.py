@@ -1,12 +1,42 @@
 """
 Height map generator for isometric 2D shadow casting.
 
+Generates grayscale height maps from sprite atlases for use with the
+displacement-based directional shadow shader. Each pixel's brightness
+encodes how tall that point is — the shadow shader uses this to offset
+shadow geometry at render time.
+
 Usage:
-  python generate_heightmaps.py --sprite sprites/corn_N.png --output heights/corn_N_height.png --max-height 120
-  python generate_heightmaps.py --sprite sprites/wall_se.png --output heights/wall_se_height.png --max-height 162 --wall SE
   python generate_heightmaps.py --batch config.json
+  python generate_heightmaps.py --sprite sprites/corn_N.png --output heights/corn_N_height.png --max-height 120
+  python generate_heightmaps.py --atlas atlas.png --output atlas_h.png --ground-mode isometric
 
 Requires: pip install Pillow numpy scipy
+
+Ground Modes:
+  "isometric"  — Preferred for most tiles. Traces the bottom edge of each
+                  blob outward from the southernmost pixel, following the
+                  isometric base slope. Produces correct height gradients for
+                  walls, fences, doors, windows, and any object that sits on
+                  an isometric ground plane.
+  "global"     — All columns in a blob share the single lowest pixel as
+                  ground. Use for flat-bottomed objects like crops, signs,
+                  or anything with a uniform horizontal base.
+  "per_column" — Each column uses its own lowest pixel. Rarely needed;
+                  can produce uneven gradients on isometric sprites.
+
+Erosion:
+  The --erosion parameter (default: 2) shrinks the detected foreground mask
+  inward by N pixels horizontally before computing heights. This prevents
+  edge artifacts where semi-transparent or anti-aliased border pixels would
+  otherwise produce incorrect height values, causing shadow glitches at
+  sprite edges. Typical values:
+    0 — No erosion. Use only for sprites with hard pixel-art edges and no
+        anti-aliasing (e.g. small props, pixel-perfect fences).
+    1 — Light erosion. Good default for most construction tiles (walls,
+        doors, windows) that have minimal anti-aliasing.
+    2 — Standard erosion. Safe default for sprites with softer edges or
+        thicker outlines (stone walls, large props).
 """
 
 from PIL import Image
@@ -17,9 +47,32 @@ import argparse
 import json
 
 
+def _detect_foreground(rgba_array: np.ndarray, brightness_threshold: int = 15,
+                       erosion: int = 2, alpha_threshold: int = 250) -> np.ndarray:
+    """Detect foreground pixels and optionally erode inward to avoid edge artifacts.
+
+    Returns a binary int32 array (1 = foreground, 0 = background).
+    """
+    alpha = rgba_array[:, :, 3]
+    if alpha.min() == 255:
+        rgb = rgba_array[:, :, :3]
+        fg = np.max(rgb, axis=2) > brightness_threshold
+    else:
+        fg = alpha >= alpha_threshold
+
+    if erosion > 0:
+        # Horizontal-only erosion: shrinks silhouette from left/right edges
+        # without eating thin horizontal features (fence rails, ledges)
+        struct = np.ones((1, erosion * 2 + 1))
+        fg = ndimage.binary_erosion(fg, structure=struct)
+
+    return fg.astype(np.int32)
+
+
 def generate_blob_height(sprite_path: str, output_path: str, max_height_px: float,
                          gap_threshold: int = 2, brightness_threshold: int = 15,
-                         ground_mode: str = "per_column"):
+                         ground_mode: str = "per_column", erosion: int = 2,
+                         alpha_threshold: int = 250):
     """Height within connected blobs.
 
     ground_mode:
@@ -28,19 +81,13 @@ def generate_blob_height(sprite_path: str, output_path: str, max_height_px: floa
         "global"     — all columns in a blob share the blob's lowest pixel as ground.
                        Good for crops, trees, organic shapes where parts branch out
                        from a central stem and should inherit its base elevation.
+        "diagonal"   — interpolates ground between left foot and right foot.
+                       Good for leaning objects (ladders) and mounds (haystacks).
     """
     visual = Image.open(sprite_path).convert("RGBA")
     w, h = visual.size
 
-    # Detect foreground: use alpha if available, otherwise brightness
-    alpha = np.array(visual)[:, :, 3]
-    if alpha.min() == 255:
-        # No alpha channel, use brightness
-        rgb = np.array(visual)[:, :, :3]
-        brightness = np.max(rgb, axis=2)
-        opaque = (brightness > brightness_threshold).astype(np.int32)
-    else:
-        opaque = (alpha > 25).astype(np.int32)
+    opaque = _detect_foreground(np.array(visual), brightness_threshold, erosion, alpha_threshold)
 
     if gap_threshold > 0:
         dilated = ndimage.binary_dilation(opaque, structure=np.ones((gap_threshold * 2 + 1, gap_threshold * 2 + 1)))
@@ -75,6 +122,40 @@ def generate_blob_height(sprite_path: str, output_path: str, max_height_px: floa
                     ph = max(blob_ground_y - y, 0.0) / max_height_px
                     ph = min(ph, 1.0)
                     height_img[y, x] = int(ph * 255)
+        elif ground_mode in ("diagonal", "isometric"):
+            ys, xs = np.where(blob_mask)
+            south_y = int(ys.max())
+            south_x = int(xs[ys == south_y].mean())
+
+            x_min, x_max = int(xs.min()), int(xs.max())
+            ground_line = np.zeros(w, dtype=np.float64)
+
+            for x in range(x_min, x_max + 1):
+                col = blob_mask[:, x]
+                if col.any():
+                    ground_line[x] = float(np.max(np.where(col)[0]))
+
+            for x in range(south_x - 1, x_min - 1, -1):
+                if ground_line[x] == 0 or ground_line[x] < ground_line[x + 1] - 1:
+                    ground_line[x] = ground_line[x + 1] - 0.5
+                ground_line[x] = min(ground_line[x], ground_line[x + 1])
+
+            for x in range(south_x + 1, x_max + 1):
+                if ground_line[x] == 0 or ground_line[x] < ground_line[x - 1] - 1:
+                    ground_line[x] = ground_line[x - 1] - 0.5
+                ground_line[x] = min(ground_line[x], ground_line[x - 1])
+
+            for x in range(w):
+                col = blob_mask[:, x]
+                if not col.any():
+                    continue
+                gnd = ground_line[x]
+                for y in range(h):
+                    if not blob_mask[y, x]:
+                        continue
+                    ph = max(gnd - y, 0.0) / max_height_px
+                    ph = min(ph, 1.0)
+                    height_img[y, x] = int(ph * 255)
         else:
             # Per-column: each column uses its own lowest pixel
             for x in range(w):
@@ -96,7 +177,8 @@ def generate_blob_height(sprite_path: str, output_path: str, max_height_px: floa
 def generate_wall_height(sprite_path: str, output_path: str, max_height_px: float,
                          wall_type: str, tile_w: int = 256, tile_h: int = 512,
                          diamond_top: int = 128, diamond_bottom: int = 384,
-                         brightness_threshold: int = 15):
+                         brightness_threshold: int = 15, erosion: int = 2,
+                         alpha_threshold: int = 250):
     """Height from diagonal ground line. Use for walls with known orientation."""
     visual = Image.open(sprite_path).convert("RGBA")
     w, h = visual.size
@@ -117,13 +199,7 @@ def generate_wall_height(sprite_path: str, output_path: str, max_height_px: floa
 
     corner_a, corner_b = corners[wall_type.upper()]
 
-    # Detect foreground
-    alpha = np.array(visual)[:, :, 3]
-    if alpha.min() == 255:
-        rgb = np.array(visual)[:, :, :3]
-        fg = np.max(rgb, axis=2) > brightness_threshold
-    else:
-        fg = alpha > 25
+    fg = _detect_foreground(np.array(visual), brightness_threshold, erosion, alpha_threshold).astype(bool)
 
     height_img = np.zeros((h, w), dtype=np.uint8)
 
@@ -154,17 +230,13 @@ def generate_wall_height(sprite_path: str, output_path: str, max_height_px: floa
 
 
 def generate_flat_height(sprite_path: str, output_path: str, max_height_px: float,
-                         brightness_threshold: int = 15):
+                         brightness_threshold: int = 15, erosion: int = 2,
+                         alpha_threshold: int = 250):
     """Simple horizontal ground line at lowest opaque pixel. For chests, barrels, etc."""
     visual = Image.open(sprite_path).convert("RGBA")
     w, h = visual.size
 
-    alpha = np.array(visual)[:, :, 3]
-    if alpha.min() == 255:
-        rgb = np.array(visual)[:, :, :3]
-        fg = np.max(rgb, axis=2) > brightness_threshold
-    else:
-        fg = alpha > 25
+    fg = _detect_foreground(np.array(visual), brightness_threshold, erosion, alpha_threshold).astype(bool)
 
     # Find lowest opaque pixel
     ground_y = 0
@@ -252,6 +324,47 @@ def _process_tile(opaque: np.ndarray, tile_h: int, tile_w: int,
                         continue
                     ph = min(max(blob_ground_y - y, 0.0) / max_height_px, 1.0)
                     tile_height[y, x] = int(ph * 255)
+        elif ground_mode in ("diagonal", "isometric"):
+            # Find the lowest point (south corner of isometric base)
+            ys, xs = np.where(blob_mask)
+            south_y = int(ys.max())
+            south_x = int(xs[ys == south_y].mean())
+
+            # Build ground line by tracing bottom edge from south corner
+            # For each column, start with per-column bottom
+            x_min, x_max = int(xs.min()), int(xs.max())
+            ground_line = np.zeros(tile_w, dtype=np.float64)
+
+            for x in range(x_min, x_max + 1):
+                col_mask = blob_mask[:, x]
+                if col_mask.any():
+                    ground_line[x] = float(np.max(np.where(col_mask)[0]))
+
+            # From south corner going left: ground must not rise faster
+            # than the bottom edge. If it jumps up (side face), extrapolate.
+            for x in range(south_x - 1, x_min - 1, -1):
+                if ground_line[x] == 0 or ground_line[x] < ground_line[x + 1] - 1:
+                    # Bottom edge jumped up too fast — extrapolate from neighbor
+                    ground_line[x] = ground_line[x + 1] - 0.5
+                # Also ensure monotonically decreasing from south
+                ground_line[x] = min(ground_line[x], ground_line[x + 1])
+
+            # From south corner going right: same logic
+            for x in range(south_x + 1, x_max + 1):
+                if ground_line[x] == 0 or ground_line[x] < ground_line[x - 1] - 1:
+                    ground_line[x] = ground_line[x - 1] - 0.5
+                ground_line[x] = min(ground_line[x], ground_line[x - 1])
+
+            for x in range(tile_w):
+                col_mask = blob_mask[:, x]
+                if not col_mask.any():
+                    continue
+                gnd = ground_line[x]
+                for y in range(tile_h):
+                    if not blob_mask[y, x]:
+                        continue
+                    ph = min(max(gnd - y, 0.0) / max_height_px, 1.0)
+                    tile_height[y, x] = int(ph * 255)
         else:
             for x in range(tile_w):
                 col_mask = blob_mask[:, x]
@@ -271,7 +384,8 @@ def generate_atlas_height(atlas_path: str, output_path: str, max_height_px: floa
                           tile_w: int = 256, tile_h: int = 512,
                           gap_threshold: int = 2, ground_mode: str = "per_column",
                           brightness_threshold: int = 15,
-                          tile_overrides: dict = None):
+                          tile_overrides: dict = None, erosion: int = 2,
+                          alpha_threshold: int = 250):
     """Process a full tile atlas, generating height maps per tile cell.
 
     Output is a single grayscale image at the same dimensions as the atlas,
@@ -297,12 +411,7 @@ def generate_atlas_height(atlas_path: str, output_path: str, max_height_px: floa
             x1, y1 = x0 + tile_w, y0 + tile_h
 
             tile_rgba = atlas_arr[y0:y1, x0:x1]
-            alpha = tile_rgba[:, :, 3]
-            if alpha.min() == 255:
-                rgb = tile_rgba[:, :, :3]
-                opaque = (np.max(rgb, axis=2) > brightness_threshold).astype(np.int32)
-            else:
-                opaque = (alpha > 25).astype(np.int32)
+            opaque = _detect_foreground(tile_rgba, brightness_threshold, erosion, alpha_threshold)
 
             if opaque.sum() < 30:
                 continue
@@ -368,6 +477,8 @@ def batch_from_config(config_path: str):
     default_th = defaults.get("tile_h", 512)
     default_gap = defaults.get("gap_threshold", 2)
     default_gm = defaults.get("ground_mode", "per_column")
+    default_erosion = defaults.get("erosion", 2)
+    default_at = defaults.get("alpha_threshold", 250)
 
     for entry in config.get("sprites", []):
         sprite_type = entry.get("type", "blob")
@@ -376,19 +487,25 @@ def batch_from_config(config_path: str):
         max_h = entry.get("max_height", default_max_h)
         bt = entry.get("brightness_threshold", default_bt)
 
+        er = entry.get("erosion", default_erosion)
+        at = entry.get("alpha_threshold", default_at)
+
         if sprite_type == "blob":
             generate_blob_height(path, output, max_h,
                                  gap_threshold=entry.get("gap_threshold", default_gap),
                                  brightness_threshold=bt,
-                                 ground_mode=entry.get("ground_mode", default_gm))
+                                 ground_mode=entry.get("ground_mode", default_gm),
+                                 erosion=er, alpha_threshold=at)
         elif sprite_type == "wall":
             generate_wall_height(path, output, max_h,
                                  wall_type=entry["wall_type"],
                                  tile_w=entry.get("tile_w", default_tw),
                                  tile_h=entry.get("tile_h", default_th),
-                                 brightness_threshold=bt)
+                                 brightness_threshold=bt,
+                                 erosion=er, alpha_threshold=at)
         elif sprite_type == "flat":
-            generate_flat_height(path, output, max_h, brightness_threshold=bt)
+            generate_flat_height(path, output, max_h, brightness_threshold=bt,
+                                 erosion=er, alpha_threshold=at)
 
     for entry in config.get("atlases", []):
         generate_atlas_height(
@@ -400,6 +517,8 @@ def batch_from_config(config_path: str):
             ground_mode=entry.get("ground_mode", default_gm),
             brightness_threshold=entry.get("brightness_threshold", default_bt),
             tile_overrides=entry.get("tile_overrides", {}),
+            erosion=entry.get("erosion", default_erosion),
+            alpha_threshold=entry.get("alpha_threshold", default_at),
         )
 
 
@@ -414,9 +533,11 @@ if __name__ == "__main__":
     parser.add_argument("--tile-w", type=int, default=256, help="Tile width in atlas")
     parser.add_argument("--tile-h", type=int, default=512, help="Tile height in atlas")
     parser.add_argument("--gap", type=int, default=2, help="Gap threshold for blob detection")
-    parser.add_argument("--ground-mode", choices=["per_column", "global"], default="per_column",
-                        help="Blob ground detection: per_column (fences/walls) or global (crops/trees)")
+    parser.add_argument("--ground-mode", choices=["per_column", "global", "isometric"], default="per_column",
+                        help="Blob ground detection: per_column (fences/walls), global (crops/trees), isometric (traces base edge)")
     parser.add_argument("--brightness", type=int, default=15, help="Brightness threshold for foreground")
+    parser.add_argument("--erosion", type=int, default=2, help="Erode foreground mask by N pixels to avoid edge artifacts (default: 2)")
+    parser.add_argument("--alpha-threshold", type=int, default=250, help="Minimum alpha value to count as foreground (default: 250)")
     parser.add_argument("--batch", help="Path to batch config JSON")
 
     args = parser.parse_args()
@@ -427,19 +548,23 @@ if __name__ == "__main__":
         generate_atlas_height(args.atlas, args.output, args.max_height,
                               tile_w=args.tile_w, tile_h=args.tile_h,
                               gap_threshold=args.gap, ground_mode=args.ground_mode,
-                              brightness_threshold=args.brightness)
+                              brightness_threshold=args.brightness,
+                              erosion=args.erosion, alpha_threshold=args.alpha_threshold)
     elif args.sprite and args.output:
         if args.type == "blob":
             generate_blob_height(args.sprite, args.output, args.max_height,
                                  gap_threshold=args.gap, brightness_threshold=args.brightness,
-                                 ground_mode=args.ground_mode)
+                                 ground_mode=args.ground_mode, erosion=args.erosion,
+                                 alpha_threshold=args.alpha_threshold)
         elif args.type == "wall":
             if not args.wall_type:
                 parser.error("--wall-type required for wall type")
             generate_wall_height(args.sprite, args.output, args.max_height,
-                                 wall_type=args.wall_type, brightness_threshold=args.brightness)
+                                 wall_type=args.wall_type, brightness_threshold=args.brightness,
+                                 erosion=args.erosion, alpha_threshold=args.alpha_threshold)
         elif args.type == "flat":
             generate_flat_height(args.sprite, args.output, args.max_height,
-                                 brightness_threshold=args.brightness)
+                                 brightness_threshold=args.brightness,
+                                 erosion=args.erosion, alpha_threshold=args.alpha_threshold)
     else:
         parser.print_help()
